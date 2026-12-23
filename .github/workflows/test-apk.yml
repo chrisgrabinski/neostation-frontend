@@ -1,0 +1,64 @@
+name: Test APK
+
+# Throwaway test builds with their own app ID. Not for upstream.
+on:
+  push:
+    branches: ['test/bottom-screen-apk']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: APK (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: base
+            label: Neo BASE
+          - variant: fix
+            label: Neo FIX
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+
+      - name: Take the fix out of the base build
+        if: matrix.variant == 'base'
+        run: |
+          f=android/app/src/main/kotlin/com/neogamelab/neostation/MainActivity.kt
+          git checkout HEAD~2 -- "$f"
+          ! grep -q secondaryDisplayId "$f"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: 'stable'
+          cache: true
+
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Format and analyze
+        if: matrix.variant == 'fix'
+        run: |
+          dart format --output=none --set-exit-if-changed .
+          flutter analyze
+
+      - name: Build
+        env:
+          TEST_SUFFIX: .test.${{ matrix.variant }}
+          TEST_LABEL: ${{ matrix.label }}
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: neostation-test-${{ matrix.variant }}
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
